@@ -1,28 +1,45 @@
 
 package com.example.solid.service;
 
-import java.math.BigDecimal;
-
-import com.example.solid.domain.Money;
 import com.example.solid.domain.Order;
 import com.example.solid.domain.Receipt;
+import com.example.solid.notification.Notifier;
+import com.example.solid.payment.PaymentProcessor;
+import com.example.solid.pricing.DiscountPolicy;
+import com.example.solid.shipping.ShippingEstimator;
+import com.example.solid.tax.TaxCalculator;
 
 public class CheckoutService {
 
-	public CheckoutService() {
+	private final DiscountPolicy discountPolicy;
+
+	private final TaxCalculator taxCalculator;
+
+	private final ShippingEstimator shippingEstimator;
+
+	private final PaymentProcessor paymentProcessor;
+
+	private final Notifier notifier;
+
+	public CheckoutService(DiscountPolicy discountPolicy, TaxCalculator taxCalculator,
+			ShippingEstimator shippingEstimator, PaymentProcessor paymentProcessor, Notifier notifier) {
+		this.discountPolicy = discountPolicy;
+		this.taxCalculator = taxCalculator;
+		this.shippingEstimator = shippingEstimator;
+		this.paymentProcessor = paymentProcessor;
+		this.notifier = notifier;
 	}
 
 	public Receipt checkout(Order order) {
+		var subtotal = order.subtotal();
+		var discount = discountPolicy.discountFor(order);
+		var net = subtotal.subtract(discount);
+		var shipping = shippingEstimator.shippingFor(order);
+		var taxableBase = net.add(shipping);
+		var tax = taxCalculator.taxFor(order, taxableBase);
+		var total = taxableBase.add(tax);
 
-		Money subtotal = order.subtotal();
-		Money discount = Money.ZERO;
-		Money net = subtotal.subtract(discount);
-		Money shipping = this.calculateShipping(order);
-		Money taxableBase = net.add(shipping);
-		Money tax = this.calculateTax(subtotal);
-		Money total = taxableBase.add(tax);
-
-		this.charge(order.customerEmail(), total);
+		paymentProcessor.charge(order.customerEmail(), total);
 
 		String summary = """
 				Subtotal: %s
@@ -31,35 +48,12 @@ public class CheckoutService {
 				Tax (%s): %s
 				---------------------
 				TOTAL: %s
-				""".formatted(subtotal, "IVA", discount, "Weight", shipping, "MX", tax, total);
+				""".formatted(subtotal, discountPolicy.name(), discount, shippingEstimator.method(), shipping,
+				taxCalculator.region(), tax, total);
 
-		send(order.customerEmail(), "Your Order Receipt", summary);
+		notifier.send(order.customerEmail(), "Your Order Receipt", summary);
 
 		return new Receipt(subtotal, discount, shipping, tax, total);
-
-	}
-
-	private Money calculateTax(Money total) {
-
-		return total.multiply(new BigDecimal(0.16));
-
-	}
-
-	private Money calculateShipping(Order order) {
-
-		if (order.totalWeightKg() > 1)
-			return new Money(new BigDecimal(200));
-
-		return new Money(new BigDecimal(120));
-
-	}
-
-	public void send(String to, String subject, String body) {
-		System.out.println("[Email] to " + to + " | " + subject + " | " + body);
-	}
-
-	public void charge(String customerEmail, Money amount) {
-		System.out.println("[Stripe] Charged " + customerEmail + " " + amount);
 	}
 
 }
